@@ -1,8 +1,4 @@
-{
-  pkgs ? import <nixpkgs> { },
-}:
-
-let
+{pkgs ? import <nixpkgs> {}}: let
   extractor = pkgs.rustPlatform.buildRustPackage {
     pname = "asahi-firmware-extractor";
     version = "0.1.0";
@@ -16,23 +12,27 @@ let
     };
   };
 in
-pkgs.stdenv.mkDerivation {
-  name = "asahi-extracted-firmware";
+  pkgs.stdenv.mkDerivation {
+    name = "asahi-extracted-firmware";
 
-  outputHashMode = "recursive";
-  outputHashAlgo = "sha256";
-  outputHash = "sha256-MPWsANojOuLWiIYMz7iaJxHlmErJModnfAdREkSZr3A=";
+    outputHashMode = "recursive";
+    outputHashAlgo = "sha256";
+    outputHash = "sha256-MPWsANojOuLWiIYMz7iaJxHlmErJModnfAdREkSZr3A=";
 
-  nativeBuildInputs = [
-    extractor
-    pkgs.cacert
-  ];
+    nativeBuildInputs = [
+      extractor
+      pkgs.cacert
+      pkgs.asahi-fwextract
+    ];
 
-  SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+    SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
 
-  phases = [ "installPhase" ];
-  installPhase = ''
-    mkdir -p $out
-    ${extractor}/bin/asahi_firmware "$out"
-  '';
-}
+    phases = ["installPhase"];
+    installPhase = ''
+      mkdir -p tmp
+      ${extractor}/bin/asahi_firmware tmp
+
+      mkdir -p $out
+      asahi-fwextract tmp "$out"
+    '';
+  }
