@@ -3,6 +3,9 @@
     pname = "asahi-firmware-extractor";
     version = "0.1.0";
     src = ../../.;
+    buildInputs = [
+      pkgs.pkg-config
+    ];
     buildAndTestSubdir = "examples/asahi_firmware";
     cargoLock = {
       lockFile = ../../Cargo.lock;
