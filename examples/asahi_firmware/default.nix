@@ -17,7 +17,7 @@ in
 
     outputHashMode = "recursive";
     outputHashAlgo = "sha256";
-    outputHash = "sha256-MPWsANojOuLWiIYMz7iaJxHlmErJModnfAdREkSZr3A=";
+    outputHash = "sha256-ePI8oxTOacBCLLa9dX4pAjc1X9JpsO9jWFEJz8Oy9wA=";
 
     nativeBuildInputs = [
       extractor
