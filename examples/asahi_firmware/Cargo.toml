@@ -10,6 +10,7 @@ anyhow = "1.0.102"
 base64 = "0.22.1"
 exhume_apfs = { git = "https://github.com/GavBog/exhume_apfs.git" }
 flate2 = "1.1.9"
+plist = "1"
 http-range-client = { version = "0.9.1", default-features = false, features = ["ureq-sync"] }
 tar = "0.4.44"
 zip = "8.2.0"

@@ -4,12 +4,17 @@ use base64::{Engine as _, engine::general_purpose};
 use exhume_apfs::APFS;
 use flate2::{Compression, write::GzEncoder};
 use http_range_client::UreqHttpReader;
+// MacBook Air M2: "j413ap" (13"), "j415ap" (15")
+const BOARD: &str = "j413ap";
+
 use std::{
+    collections::HashSet,
     env,
     fs::{self, File},
-    io::{self, BufWriter, Seek, SeekFrom},
+    io::{self, BufWriter, Read, Seek, SeekFrom},
     path::PathBuf,
 };
+use plist::Value;
 use tar::Header;
 use zip::ZipArchive;
 
@@ -37,44 +42,85 @@ fn main() -> Result<()> {
     println!("Creating base directory structures...");
     append_dir(&mut archive, "fud_firmware")?;
     append_dir(&mut archive, "fud_firmware/Firmware")?;
-    append_dir(&mut archive, "fud_firmware/j313")?;
 
     append_dir(&mut archive, "firmware")?;
     append_dir(&mut archive, "firmware/wifi")?;
     append_dir(&mut archive, "firmware/bluetooth")?;
 
-    println!("Extracting Firmware/J313_InputDevice.im4p");
-    let mut file_entry = zip_reader.by_path("Firmware/J313_InputDevice.im4p")?;
-    let mut header = Header::new_gnu();
-    header.set_size(file_entry.size());
-    header.set_mode(0o644);
-    archive.append_data(
-        &mut header,
-        "fud_firmware/Firmware/J313_InputDevice.im4p",
-        &mut file_entry,
+    let mut raw = Vec::new();
+    zip_reader.by_name("BuildManifest.plist")?.read_to_end(&mut raw)?;
+    let build = Value::from_reader(io::Cursor::new(raw))?;
+    let manifest = build
+        .as_dictionary()
+        .and_then(|d| d.get("BuildIdentities")?.as_array())
+        .and_then(|ids| {
+            ids.iter().find_map(|id| {
+                let id = id.as_dictionary()?;
+                let info = id.get("Info")?.as_dictionary()?;
+                let manifest = id.get("Manifest")?.as_dictionary()?;
+                let ok = info.get("DeviceClass")?.as_string()? == BOARD
+                    && info.get("RestoreBehavior")?.as_string()? == "Erase"
+                    && !info.get("Variant")?.as_string()?.contains("Research")
+                    && manifest.contains_key("OS");
+                ok.then_some(manifest)
+            })
+        })
+        .ok_or_else(|| anyhow!("No build identity for {}", BOARD))?;
+
+    let machine_dir = format!("fud_firmware/{}", BOARD.trim_end_matches("ap"));
+    append_dir(&mut archive, &machine_dir)?;
+
+    let mut copied = HashSet::new();
+    let mut kernel = None;
+    let mut os_dmg = None;
+    for (key, val) in manifest {
+        let Some(info) = val
+            .as_dictionary()
+            .and_then(|v| v.get("Info")?.as_dictionary())
+        else {
+            continue;
+        };
+        let Some(path) = info.get("Path").and_then(Value::as_string) else {
+            continue;
+        };
+        let flag = |k: &str| info.get(k).and_then(Value::as_boolean).unwrap_or(false);
+        if key == "OS" {
+            os_dmg = Some(path.to_string());
+        }
+        if path.starts_with("kernelcache.") {
+            kernel.get_or_insert_with(|| path.to_string());
+        }
+        if !flag("IsFUDFirmware")
+            || flag("IsLoadedByiBoot")
+            || flag("IsLoadedByiBootStage1")
+            || !path.ends_with(".im4p")
+        {
+            continue;
+        }
+        if copied.insert(path.to_string()) {
+            let mut entry = zip_reader.by_name(path)?;
+            let mut h = Header::new_gnu();
+            h.set_size(entry.size());
+            h.set_mode(0o644);
+            archive.append_data(&mut h, format!("fud_firmware/{path}"), &mut entry)?;
+            println!("Extracted {path}");
+        }
+        let mut h = Header::new_gnu();
+        h.set_entry_type(tar::EntryType::Symlink);
+        h.set_size(0);
+        archive.append_link(&mut h, format!("{machine_dir}/{key}.im4p"), format!("../{path}"))?;
+    }
+
+    let kernel = kernel.ok_or_else(|| anyhow!("No kernelcache in manifest"))?;
+    println!("Extracting {kernel} (This may take a while)");
+    io::copy(
+        &mut zip_reader.by_name(&kernel)?,
+        &mut File::create(base_path.join(&kernel))?,
     )?;
-    drop(file_entry);
-    println!("Extracted Firmware/J313_InputDevice.im4p");
 
-    let mut link_header = Header::new_gnu();
-    link_header.set_entry_type(tar::EntryType::Symlink);
-    archive.append_link(
-        &mut link_header,
-        "fud_firmware/j313/InputDevice.im4p",
-        "../Firmware/J313_InputDevice.im4p",
-    )?;
-    println!(
-        "Symlinked fud_firmware/j313/InputDevice.im4p to fud_firmware/Firmware/J313_InputDevice.im4p"
-    );
-
-    println!("Extracting kernelcache.release.mac13g (This may take a while)");
-    let mut kcache = zip_reader.by_path("kernelcache.release.mac13g")?;
-    let mut kcache_file = File::create(base_path.join("kernelcache.release.mac13g"))?;
-    io::copy(&mut kcache, &mut kcache_file)?;
-    drop(kcache);
-    println!("Extracted kernelcache.release.mac13g");
-
-    let filename = "094-33869-053.dmg.aea";
+    let filename = os_dmg.ok_or_else(|| anyhow!("No OS image in manifest"))?;
+    println!("OS image: {filename}");
+    let filename = filename.as_str();
     let offset = zip_reader
         .by_name(filename)?
         .data_start()
